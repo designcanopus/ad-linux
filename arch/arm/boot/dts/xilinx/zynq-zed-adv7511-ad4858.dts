@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0
+/dts-v1/;
+
+
+#include "zynq-zed-adv7511-ad485x.dtsi"
+
+&dma_channel {
+	adi,source-bus-width = <256>;
+};
+
+&ad485x {
+	compatible = "adi,ad4858";
+};
