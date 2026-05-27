@@ -14,6 +14,17 @@
 		regulator-max-microvolt = <4096000>;
 		regulator-always-on;
 	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		event_dma_buf: buffer@1F000000 {
+			reg = <0x1F000000 0x100000>; /* 1MB reserved for event DMA */
+			no-map;
+		};
+	};
 };
 
 &fpga_axi {
@@ -29,7 +40,7 @@
 			#size-cells = <0>;
 			#address-cells = <1>;
 
-			dma_channel: dma-channel@0 {
+			dma_channel: dma_channel_0: dma-channel@0 {
 				reg = <0>;
 				adi,source-bus-type = <2>;
 				adi,destination-bus-width = <64>;
@@ -37,6 +48,16 @@
 			};
 		};
 	};
+
+	rx_dma_event: dmac@43F00000 {
+		compatible = "dmem-uio";
+		/* map0: DMA registers, map1: reserved 1MB capture buffer */
+		reg = <0x43F00000 0x1000>,
+		      <0x1F000000 0x100000>;
+		interrupt-parent = <&intc>;
+		interrupts = <0 55 IRQ_TYPE_LEVEL_HIGH>;
+	};
+
 
 	ref_clk: clk@0x44000000 {
 		compatible = "adi,axi-clkgen-2.00.a";
