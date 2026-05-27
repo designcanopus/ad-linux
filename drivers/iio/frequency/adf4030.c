@@ -47,13 +47,20 @@
 #define ADF4030_AVGEXP_MSK	GENMASK(3, 0)
 #define ADF4030_TDC_ARM_M_MSK	BIT(7)
 
+/* REG 0x17 */
+#define ADF4030_NDEL_ADJ_MSK	BIT(7)
+#define ADF4030_STOP_FSM_MSK	BIT(6)
+#define ADF4030_ADEL_MSK	GENMASK(5, 0)
+
 /* REG 0x35 */
 #define ADF4030_ALIGN_THOLD_MSK	GENMASK(5, 0)
+#define ADF4030_BSYNC_CAL_ON_1_0_MSK	GENMASK(7, 6)
 
 /* REG 0x37 */
 #define ADF4030_EN_ITER_MSK		BIT(0)
 #define ADF4030_EN_CYCS_RED_MSK		BIT(1)
 #define ADF4030_EN_SERIAL_ALIGN_MSK	BIT(2)
+#define ADF4030_EN_BKGND_ALGN_MSK	BIT(3)
 #define ADF4030_ALIGN_CYCLES_MSK	GENMASK(7, 5)
 
 /* REG 0x3C */
@@ -99,6 +106,7 @@
 #define ADF4030_EN_ADC_MSK		BIT(0)
 #define ADF4030_EN_ADC_CLK_MSK		BIT(1)
 #define ADF4030_EN_ADC_CNV_MSK		BIT(2)
+#define ADF4030_RST_TDC_ERR_MSK	BIT(7)
 
 /* REG 0x72 */
 #define ADF4030_START_CNV	BIT(0)
@@ -136,7 +144,7 @@
 #define ADI_ADF4030_VCO_FREQ_MIN	2375000000U
 #define ADI_ADF4030_VCO_FREQ_MAX	2625000000U
 #define ADI_ADF4030_BSYNC_FREQ_MIN	650000U
-#define ADI_ADF4030_BSYNC_FREQ_MAX	250000000U
+#define ADI_ADF4030_BSYNC_FREQ_MAX	200000000U
 #define ADI_ADF4030_R_DIV_MIN		1U
 #define ADI_ADF4030_R_DIV_MAX		31U
 #define ADI_ADF4030_N_DIV_MIN		8U
@@ -210,6 +218,8 @@ struct adf4030_state {
 	bool adc_enabled;
 	bool spi_3wire_en;
 	bool cmos_3v3_en;
+	bool bsync_autoalign_en;
+	u32 bsync_autoalign_mask;
 
 	u8 vals[3] __aligned(IIO_DMA_MINALIGN);
 };
@@ -276,7 +286,7 @@ static int adf4030_compute_odiv(u32 vco_freq, u64 bsync_out_freq_uhz, u32 *odiv)
 	if (rem)
 		return -EINVAL;
 
-	if (*odiv > ADI_ADF4030_O_DIV_MAX)
+	if (*odiv < ADI_ADF4030_O_DIV_MIN || *odiv > ADI_ADF4030_O_DIV_MAX)
 		return -EINVAL;
 
 	return 0;
@@ -391,6 +401,17 @@ static int adf4030_tdc_measure(struct adf4030_state *st, u32 channel,
 
 	ret = regmap_set_bits(st->regmap, ADF4030_REG(0x11),
 			      ADF4030_MANUAL_MODE_MSK);
+	if (ret)
+		return ret;
+
+	/* Reset TDC error monitor before starting measurement */
+	ret = regmap_set_bits(st->regmap, ADF4030_REG(0x61),
+			      ADF4030_RST_TDC_ERR_MSK);
+	if (ret)
+		return ret;
+
+	ret = regmap_clear_bits(st->regmap, ADF4030_REG(0x61),
+				ADF4030_RST_TDC_ERR_MSK);
 	if (ret)
 		return ret;
 
@@ -535,7 +556,7 @@ static int adf4030_auto_align_delay(const struct adf4030_state *st, u32 channel,
 static int adf4030_auto_align_iteration_set(struct adf4030_state *st,
 					    u8 iter_number)
 {
-	if (iter_number > ADI_ADF4030_ALIGN_CYCLES_MAX_COUNT)
+	if (iter_number < 1 || iter_number > ADI_ADF4030_ALIGN_CYCLES_MAX_COUNT)
 		return -EINVAL;
 
 	return regmap_update_bits(st->regmap, ADF4030_REG(0x37),
@@ -590,7 +611,7 @@ static int adf4030_auto_align_single_channel(const struct adf4030_state *st,
 			return ret;
 
 		dev_dbg(&st->spi->dev, "Auto-aligning channel %d to channel %d (try %u)\n",
-			channel, source_channel, retry - 3);
+			channel, source_channel, 4 - retry);
 
 		/* Wait for FSM to complete */
 		ret = regmap_read_poll_timeout(st->regmap, ADF4030_REG(0x8F),
@@ -648,9 +669,79 @@ static int adf4030_core_die_temp_get(struct adf4030_state *st, int *die_temp)
 	if (ret)
 		return ret;
 
-	*die_temp = sign_extend32((st->vals[1] << 8) | st->vals[0], 8);
+	/* Temperature is sign-magnitude: 0x92 = magnitude, 0x93 bit 0 = sign */
+	*die_temp = st->vals[0];
+	if (st->vals[1] & BIT(0))
+		*die_temp = -*die_temp;
 
 	return 0;
+}
+
+static int adf4030_set_background_serial_alignment(struct adf4030_state *st, bool enable,
+						   u32 channel_flags)
+{
+	u32 tmp;
+	int ret;
+
+	if (!channel_flags) {
+		dev_err(&st->spi->dev, "No channels selected for background alignment\n");
+		return -EINVAL;
+	}
+
+	ret = regmap_read(st->regmap, ADF4030_REG(0x37), &tmp);
+	if (ret)
+		return ret;
+
+	/* If enabled : Disable Background alignment */
+	if (tmp & ADF4030_EN_BKGND_ALGN_MSK) {
+		ret = regmap_update_bits(st->regmap, ADF4030_REG(0x17), ADF4030_STOP_FSM_MSK, 0xFF);
+		if (ret)
+			return ret;
+
+		ret = regmap_update_bits(st->regmap, ADF4030_REG(0x37), ADF4030_EN_BKGND_ALGN_MSK,
+					 0x0);
+		if (ret)
+			return ret;
+
+		st->bsync_autoalign_en = false;
+
+		ret = regmap_update_bits(st->regmap, ADF4030_REG(0x17), ADF4030_STOP_FSM_MSK, 0x0);
+		if (ret)
+			return ret;
+	}
+
+	if (!enable)
+		return 0;
+
+	ret = adf4030_core_die_temp_get(st, &tmp); /* Enable ADC, ignore temp */
+	if (ret)
+		return ret;
+
+	ret = regmap_update_bits(st->regmap, ADF4030_REG(0x11),
+				 ADF4030_MANUAL_MODE_MSK | ADF4030_EN_ALIGN_MSK,
+				 FIELD_PREP(ADF4030_MANUAL_MODE_MSK, 0) |
+				 FIELD_PREP(ADF4030_EN_ALIGN_MSK, 1));
+	if (ret)
+		return ret;
+
+	ret = regmap_update_bits(st->regmap, ADF4030_REG(0x35), ADF4030_BSYNC_CAL_ON_1_0_MSK,
+				 FIELD_PREP(ADF4030_BSYNC_CAL_ON_1_0_MSK, channel_flags & 0x3));
+	if (ret)
+		return ret;
+
+	/* Write ADF4030_BSYNC_CAL_ON_9_2 */
+	ret = regmap_write(st->regmap, ADF4030_REG(0x36), (channel_flags >> 2));
+	if (ret)
+		return ret;
+
+	ret = regmap_update_bits(st->regmap, ADF4030_REG(0x37),
+				 ADF4030_EN_SERIAL_ALIGN_MSK | ADF4030_EN_BKGND_ALGN_MSK, 0xFF);
+	if (ret)
+		return ret;
+
+	st->bsync_autoalign_en = true;
+
+	return regmap_write(st->regmap, ADF4030_REG(0x10), 0xFF);
 }
 
 enum {
@@ -661,6 +752,7 @@ enum {
 	BSYNC_ALIGN_THRESH_EN,
 	BSYNC_ALIGN_ITER,
 	BSYNC_DUTY_CYCLE,
+	BSYNC_ALIGN_BG_EN,
 };
 
 static ssize_t adf4030_ext_info_read(struct iio_dev *indio_dev,
@@ -694,6 +786,8 @@ static ssize_t adf4030_ext_info_read(struct iio_dev *indio_dev,
 
 		rem = do_div(tdc_result, MICRO);
 		return sysfs_emit(buf, "%u.%06u\n", (u32)tdc_result, rem);
+	case BSYNC_ALIGN_BG_EN:
+		return sysfs_emit(buf, "%u\n", st->bsync_autoalign_en);
 	default:
 		return -EOPNOTSUPP;
 	}
@@ -758,6 +852,15 @@ static ssize_t adf4030_ext_info_write(struct iio_dev *indio_dev,
 
 		st->bsync_autoalign_iter = readin;
 		return len;
+	case BSYNC_ALIGN_BG_EN:
+		if (readin < 0 || readin > 1)
+			return -EINVAL;
+		ret = adf4030_set_background_serial_alignment(st, readin, st->bsync_autoalign_mask);
+		if (ret)
+			return ret;
+
+		st->bsync_autoalign_ref_chan = readin;
+		return len;
 	default:
 		return -EOPNOTSUPP;
 	}
@@ -805,6 +908,13 @@ static struct iio_chan_spec_ext_info adf4030_ext_info[] = {
 		.write = adf4030_ext_info_write,
 		.shared = IIO_SEPARATE,
 		.private = BSYNC_DUTY_CYCLE,
+	},
+	{
+		.name = "background_serial_alignment_en",
+		.read = adf4030_ext_info_read,
+		.write = adf4030_ext_info_write,
+		.shared = IIO_SHARED_BY_TYPE,
+		.private = BSYNC_ALIGN_BG_EN,
 	},
 	{},
 };
@@ -898,9 +1008,9 @@ static int adf4030_reg_access(struct iio_dev *indio_dev, unsigned int reg,
 	return regmap_write(st->regmap, reg, writeval);
 }
 
-static const int adf4030_avg_range[] = {64, 128, 256, 512, 1024, 2048, 4096,
-					8192, 16384, 32768, 65536, 131072,
-					262144, 524288, 1048576, 2097152};
+static const int adf4030_avg_range[] = {512, 1024, 2048, 4096, 8192, 16384,
+					32768, 65536, 131072, 262144, 524288,
+					1048576, 2097152};
 
 static int adf4030_read_avail(struct iio_dev *indio_dev,
 			      struct iio_chan_spec const *chan,
@@ -1074,7 +1184,7 @@ static int adf4030_jesd204_link_supported(struct jesd204_dev *jdev,
 	return JESD204_STATE_CHANGE_DONE;
 }
 
-static int adf4030_jesd204_clks_sync3(struct jesd204_dev *jdev,
+static int adf4030_jesd204_clks_sync4(struct jesd204_dev *jdev,
 				      enum jesd204_state_op_reason reason)
 {
 	struct device *dev = jesd204_dev_to_device(jdev);
@@ -1113,8 +1223,8 @@ static const struct jesd204_dev_data adf4030_jesd204_data = {
 			.per_link = adf4030_jesd204_link_supported,
 		},
 
-		[JESD204_OP_CLK_SYNC_STAGE3] = {
-			.per_device = adf4030_jesd204_clks_sync3,
+		[JESD204_OP_CLK_SYNC_STAGE4] = {
+			.per_device = adf4030_jesd204_clks_sync4,
 			.mode = JESD204_STATE_OP_MODE_PER_DEVICE,
 		},
 	},
@@ -1511,7 +1621,7 @@ static int adf4030_probe(struct spi_device *spi)
 {
 	struct iio_dev *indio_dev;
 	struct adf4030_state *st;
-	int ret;
+	int ret, i;
 
 	indio_dev = devm_iio_device_alloc(&spi->dev, sizeof(*st));
 	if (!indio_dev)
@@ -1542,6 +1652,10 @@ static int adf4030_probe(struct spi_device *spi)
 
 	if (st->refin)
 		st->ref_freq = clk_get_rate(st->refin);
+
+	for (i = 0; i < st->num_channels; i++)
+		if (st->channels[i].align_on_sync_en)
+			st->bsync_autoalign_mask |= BIT(st->channels[i].num);
 
 	indio_dev->name = "adf4030";
 	indio_dev->info = &adf4030_iio_info;

@@ -1,13 +1,18 @@
+variables:
+- group: Linux_CI
+
 trigger:
 - rpi-6.1.y
 - rpi-6.6.y
 - rpi-6.12.y
-- staging-rpi/*
+- staging/rpi/*
+- rpi/release/*
 
 pr:
 - rpi-6.1.y
 - rpi-6.6.y
 - rpi-6.12.y
+- rpi/release/*
 
 resources:
   repositories:
@@ -90,7 +95,8 @@ stages:
     condition: and(
        succeeded(),
        or(eq(variables['Build.SourceBranch'], 'refs/heads/rpi-6.12.y'),
-          eq(variables['Build.SourceBranch'], 'refs/heads/rpi-6.6.y'))
+          eq(variables['Build.SourceBranch'], 'refs/heads/rpi-6.6.y'),
+          startsWith(variables['Build.SourceBranch'], 'refs/heads/rpi/release/'))
        )
     pool:
       vmImage: 'ubuntu-latest'
@@ -111,7 +117,8 @@ stages:
     condition: and(
        succeeded(),
        or(eq(variables['Build.SourceBranch'], 'refs/heads/rpi-6.12.y'),
-          eq(variables['Build.SourceBranch'], 'refs/heads/rpi-6.6.y'))
+          eq(variables['Build.SourceBranch'], 'refs/heads/rpi-6.6.y'),
+          startsWith(variables['Build.SourceBranch'], 'refs/heads/rpi/release/'))
        )
     pool:
       name: Default
@@ -128,7 +135,12 @@ stages:
         displayName: "Push to Artifactory"
 
   - job: Push_to_Cloudsmith
-    condition: succeeded()
+    condition: and(
+       succeeded(),
+       or(eq(variables['Build.SourceBranch'], 'refs/heads/rpi-6.12.y'),
+          eq(variables['Build.SourceBranch'], 'refs/heads/rpi-6.6.y'),
+          startsWith(variables['Build.SourceBranch'], 'refs/heads/rpi/release/'))
+       )
     pool:
       name: Default
       demands:
@@ -143,7 +155,9 @@ stages:
       - task: DownloadPipelineArtifact@2
         inputs:
           path: $(Build.SourcesDirectory)/bin
-      - bash: $(Build.SourcesDirectory)/linux/ci/travis/prepare_artifacts_rpi.sh cloudsmith
+      - bash: |
+          cd $(Build.SourcesDirectory)/linux
+          ./ci/travis/prepare_artifacts_rpi.sh cloudsmith
         env:
            CLOUDSMITH_API_KEY: $(CLOUDSMITH_API_KEY)
         displayName: "Push to Cloudsmith"
