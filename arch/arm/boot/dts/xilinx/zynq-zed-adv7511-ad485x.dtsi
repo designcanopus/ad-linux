@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /dts-v1/;
-
 #include "zynq-zed.dtsi"
 #include "zynq-zed-adv7511.dtsi"
 #include <dt-bindings/pwm/pwm.h>
-
 / {
-
 	refin: regulator-vref {
 		compatible = "regulator-fixed";
 		regulator-name = "fixed-supply";
@@ -14,22 +11,36 @@
 		regulator-max-microvolt = <4096000>;
 		regulator-always-on;
 	};
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		event_dma_buf: buffer@1F000000 {
+			reg = <0x1F000000 0x100000>; /* 1MB reserved for event DMA 1 (Ch1) */
+			no-map;
+		};
+		event_dma_buf_2: buffer@1F100000 {
+			reg = <0x1F100000 0x100000>; /* 1MB reserved for event DMA 2 (Ch2) */
+			no-map;
+		};
+		event_dma_buf_3: buffer@1F200000 {
+			reg = <0x1F200000 0x100000>; /* 1MB reserved for event DMA 3 (Ch3) */
+			no-map;
+		};
+	};
 };
-
 &fpga_axi {
 	rx_dma: dmac@43E00000 {
 		compatible = "adi,axi-dmac-1.00.a";
 		reg = <0x43E00000 0x1000>;
 		#dma-cells = <1>;
 		interrupt-parent = <&intc>;
-		interrupts = <0 54 IRQ_TYPE_LEVEL_HIGH>;
+		interrupts = <0 59 IRQ_TYPE_LEVEL_HIGH>; /* Matched to ps-10 / In10 */
 		clocks = <&clkc 15>;
-
 		adi,channels {
 			#size-cells = <0>;
 			#address-cells = <1>;
-
-			dma_channel: dma-channel@0 {
+			dma_channel: dma_channel_0: dma-channel@0 {
 				reg = <0>;
 				adi,source-bus-type = <2>;
 				adi,destination-bus-width = <64>;
@@ -37,14 +48,43 @@
 			};
 		};
 	};
+	rx_dma_event: dmac@43F00000 {
+		compatible = "dmem-uio";
+		reg = <0x43F00000 0x1000>;
+		memory-region = <&event_dma_buf>;
+		interrupt-parent = <&intc>;
+		interrupts = <0 60 IRQ_TYPE_LEVEL_HIGH>;
+	};
 
-	ref_clk: clk@0x44000000 {
-		compatible = "adi,axi-clkgen-2.00.a";
-		reg = <0x44000000 0x10000>;
-		#clock-cells = <0>;
-		clocks = <&clkc 16>, <&clkc 15>;
-		clock-names = "clkin1", "s_axi_aclk";
-		clock-output-names = "ref_clk";
+	rx_dma_event_2: dmac@44100000 {
+		compatible = "dmem-uio";
+		reg = <0x44100000 0x1000>;
+		memory-region = <&event_dma_buf_2>;
+		interrupt-parent = <&intc>;
+		interrupts = <0 61 IRQ_TYPE_LEVEL_HIGH>;
+	};
+
+	rx_dma_event_3: dmac@44400000 {
+		compatible = "dmem-uio";
+		reg = <0x44400000 0x1000>;
+		memory-region = <&event_dma_buf_3>;
+		interrupt-parent = <&intc>;
+		interrupts = <0 62 IRQ_TYPE_LEVEL_HIGH>;
+	};
+
+	event_capture_regs: event_capture@44200000 {
+		compatible = "dmem-uio";
+		reg = <0x44200000 0x1000>;
+	};
+
+	event_capture_regs_2: event_capture@44300000 {
+		compatible = "dmem-uio";
+		reg = <0x44300000 0x1000>;
+	};
+
+	event_capture_regs_3: event_capture@44500000 {
+		compatible = "dmem-uio";
+		reg = <0x44500000 0x1000>;
 	};
 
 	axi_pwm_gen: pwm@0x43d00000 {
@@ -52,9 +92,8 @@
 		reg = <0x43d00000 0x1000>;
 		label = "cnv";
 		#pwm-cells = <2>;
-		clocks = <&ref_clk>;
+		clocks = <&clkc 15>; /* Use sys_cpu_clk matching HDL bypass */
 	};
-
 	ad4858@0x43c00000 {
 		compatible = "adi,axi-adc-legacy-10.0.a";
 		reg = <0x43c00000 0x10000>;
@@ -66,12 +105,12 @@
 
 &spi0 {
 	status = "okay";
-
 	ad485x: adc@0{
+		compatible = "adi,ad4857";
 		reg = <0>;
 		spi-max-frequency = <10000000>;
 		refin-supply = <&refin>;
-		clocks = <&ref_clk>;
+		clocks = <&clkc 15>; /* Use sys_cpu_clk matching HDL bypass */
 		clock-names = "scki";
 		dmas = <&rx_dma 0>;
 		dma-names = "rx";
