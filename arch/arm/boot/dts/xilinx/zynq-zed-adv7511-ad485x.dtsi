@@ -27,6 +27,22 @@
 			reg = <0x1F200000 0x100000>; /* 1MB reserved for event DMA 3 (Ch3) */
 			no-map;
 		};
+		event_dma_buf_4: buffer@1F300000 {
+			reg = <0x1F300000 0x100000>; /* 1MB reserved for event DMA 4 (Ch4) */
+			no-map;
+		};
+		event_dma_buf_5: buffer@1F400000 {
+			reg = <0x1F400000 0x100000>; /* 1MB reserved for event DMA 5 (Ch5) */
+			no-map;
+		};
+		event_dma_buf_6: buffer@1F500000 {
+			reg = <0x1F500000 0x100000>; /* 1MB reserved for event DMA 6 (Ch6) */
+			no-map;
+		};
+		event_dma_buf_7: buffer@1F600000 {
+			reg = <0x1F600000 0x100000>; /* 1MB reserved for event DMA 7 (Ch7) */
+			no-map;
+		};
 	};
 };
 &fpga_axi {
@@ -72,6 +88,38 @@
 		interrupts = <0 62 IRQ_TYPE_LEVEL_HIGH>;
 	};
 
+	rx_dma_event_4: dmac@44600000 {
+		compatible = "dmem-uio";
+		reg = <0x44600000 0x1000>;
+		memory-region = <&event_dma_buf_4>;
+		interrupt-parent = <&intc>;
+		interrupts = <0 63 IRQ_TYPE_LEVEL_HIGH>;
+	};
+
+	rx_dma_event_5: dmac@44800000 {
+		compatible = "dmem-uio";
+		reg = <0x44800000 0x1000>;
+		memory-region = <&event_dma_buf_5>;
+		interrupt-parent = <&intc>;
+		interrupts = <0 64 IRQ_TYPE_LEVEL_HIGH>;
+	};
+
+	rx_dma_event_6: dmac@44A00000 {
+		compatible = "dmem-uio";
+		reg = <0x44A00000 0x1000>;
+		memory-region = <&event_dma_buf_6>;
+		interrupt-parent = <&intc>;
+		interrupts = <0 58 IRQ_TYPE_LEVEL_HIGH>; /* ps-9 / In9 = SPI 58 */
+	};
+
+	rx_dma_event_7: dmac@44C00000 {
+		compatible = "dmem-uio";
+		reg = <0x44C00000 0x1000>;
+		memory-region = <&event_dma_buf_7>;
+		interrupt-parent = <&intc>;
+		interrupts = <0 57 IRQ_TYPE_LEVEL_HIGH>; /* ps-8 / In8 = SPI 57 */
+	};
+
 	event_capture_regs: event_capture@44200000 {
 		compatible = "dmem-uio";
 		reg = <0x44200000 0x1000>;
@@ -85,6 +133,26 @@
 	event_capture_regs_3: event_capture@44500000 {
 		compatible = "dmem-uio";
 		reg = <0x44500000 0x1000>;
+	};
+
+	event_capture_regs_4: event_capture@44700000 {
+		compatible = "dmem-uio";
+		reg = <0x44700000 0x1000>;
+	};
+
+	event_capture_regs_5: event_capture@44900000 {
+		compatible = "dmem-uio";
+		reg = <0x44900000 0x1000>;
+	};
+
+	event_capture_regs_6: event_capture@44B00000 {
+		compatible = "dmem-uio";
+		reg = <0x44B00000 0x1000>;
+	};
+
+	event_capture_regs_7: event_capture@44D00000 {
+		compatible = "dmem-uio";
+		reg = <0x44D00000 0x1000>;
 	};
 
 	axi_pwm_gen: pwm@0x43d00000 {
