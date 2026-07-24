@@ -15,6 +15,10 @@
 		#address-cells = <1>;
 		#size-cells = <1>;
 		ranges;
+		event_dma_buf_0: buffer@1EF00000 {
+			reg = <0x1EF00000 0x100000>; /* 1MB reserved for event DMA 0 (Ch0) */
+			no-map;
+		};
 		event_dma_buf: buffer@1F000000 {
 			reg = <0x1F000000 0x100000>; /* 1MB reserved for event DMA 1 (Ch1) */
 			no-map;
@@ -45,24 +49,18 @@
 		};
 	};
 };
+/* Disable HDMI DMA to free SPI 59 for ad485x_event_dma_0 */
+&hdmi_dma {
+	status = "disabled";
+};
+
 &fpga_axi {
-	rx_dma: dmac@43E00000 {
-		compatible = "adi,axi-dmac-1.00.a";
+	rx_dma_event_0: dmac@43E00000 {
+		compatible = "dmem-uio";
 		reg = <0x43E00000 0x1000>;
-		#dma-cells = <1>;
+		memory-region = <&event_dma_buf_0>;
 		interrupt-parent = <&intc>;
-		interrupts = <0 59 IRQ_TYPE_LEVEL_HIGH>; /* Matched to ps-10 / In10 */
-		clocks = <&clkc 15>;
-		adi,channels {
-			#size-cells = <0>;
-			#address-cells = <1>;
-			dma_channel: dma_channel_0: dma-channel@0 {
-				reg = <0>;
-				adi,source-bus-type = <2>;
-				adi,destination-bus-width = <64>;
-				adi,destination-bus-type = <0>;
-			};
-		};
+		interrupts = <0 59 IRQ_TYPE_LEVEL_HIGH>; /* ps-10 / In10 = SPI 59 */
 	};
 	rx_dma_event: dmac@43F00000 {
 		compatible = "dmem-uio";
@@ -153,6 +151,30 @@
 	event_capture_regs_7: event_capture@44D00000 {
 		compatible = "dmem-uio";
 		reg = <0x44D00000 0x1000>;
+	};
+
+	event_capture_regs_0: event_capture@44E00000 {
+		compatible = "dmem-uio";
+		reg = <0x44E00000 0x1000>;
+	};
+
+	rx_dma: dmac@44F00000 {
+		compatible = "adi,axi-dmac-1.00.a";
+		reg = <0x44F00000 0x1000>;
+		#dma-cells = <1>;
+		interrupt-parent = <&intc>;
+		interrupts = <0 36 IRQ_TYPE_LEVEL_HIGH>; /* ps-7 = SPI 36 */
+		clocks = <&clkc 15>;
+		adi,channels {
+			#size-cells = <0>;
+			#address-cells = <1>;
+			dma_channel: dma_channel_0: dma-channel@0 {
+				reg = <0>;
+				adi,source-bus-type = <2>;
+				adi,destination-bus-width = <64>;
+				adi,destination-bus-type = <0>;
+			};
+		};
 	};
 
 	axi_pwm_gen: pwm@0x43d00000 {
